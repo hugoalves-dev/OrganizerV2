@@ -5,8 +5,8 @@ import (
 	"syscall"
 )
 
-const createNoWindow = 0x08000000 // Win32 CREATE_NO_WINDOW
+const detachedProcess = 0x00000008 // Win32 DETACHED_PROCESS
 
 func configurePopupProcess(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess}
 }

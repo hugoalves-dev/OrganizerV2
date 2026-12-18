@@ -2,7 +2,7 @@
 
 Issue #28 requires testing the Go/Rust boundary before integrating the Windows GUI. This standalone program links a dependency-free Rust static library into a CGO console executable. It starts itself with `--internal-popup` through `os.Executable()`, checks OLE initialization and teardown on a locked OS thread on Windows, checks that popup children have no console, and checks that a contained Rust panic in one child leaves the parent able to launch another child.
 
-The probe passes integer status codes by value. No allocation or pointer crosses the ABI. The Go program owns process launch and cancellation. Windows uses the GNU x86-64 Rust target and MinGW-w64 for CGO. The child uses `CREATE_NO_WINDOW`, preserving the console subsystem for normal CLI execution.
+The probe passes integer status codes by value. No allocation or pointer crosses the ABI. The Go program owns process launch and cancellation. Windows uses the GNU x86-64 Rust target and MinGW-w64 for CGO. The child uses `DETACHED_PROCESS`, preserving the console subsystem for normal CLI execution.
 
 ## Run
 

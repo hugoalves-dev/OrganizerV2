@@ -69,7 +69,7 @@ jobs:
           binary="target/Pop-up café.exe"
           go build -ldflags="-linkmode=external -extldflags=-static" -o "$binary" .
           objdump -p "$binary" > target/pe-imports.txt
-          cat target/pe-imports.txt
+          grep -E '^Subsystem[[:space:]]|DLL Name:' target/pe-imports.txt
           grep -E '^Subsystem[[:space:]]+0+3[[:space:]]' target/pe-imports.txt
           if grep -Ei 'DLL Name: (libgcc|libwinpthread|libstdc\+\+|popup_link_probe|webview2)' target/pe-imports.txt; then
             exit 1

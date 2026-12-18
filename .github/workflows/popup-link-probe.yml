@@ -1,0 +1,77 @@
+name: Popup static-link probe
+
+on:
+  pull_request:
+    paths:
+      - 'tools/popup-link-probe/**'
+      - '.github/workflows/popup-link-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: tools/popup-link-probe
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            cc: gcc
+          - os: windows-latest
+            target: x86_64-pc-windows-gnu
+            cc: gcc
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: '1'
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/popup-link-probe/go.mod
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: ${{ matrix.target }}
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc
+      - name: Rust checks and Linux smoke test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
+          cargo test --locked
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          go build -ldflags="-linkmode=external" -o "target/Pop-up café" .
+          "target/Pop-up café"
+      - name: Rust checks and Windows smoke test
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          gcc -dumpmachine | grep -Fx x86_64-w64-mingw32
+          cargo fmt --check
+          cargo clippy --locked --target x86_64-pc-windows-gnu -- -D warnings
+          cargo test --locked --target x86_64-pc-windows-gnu
+          cargo build --release --locked --target x86_64-pc-windows-gnu
+          binary="target/Pop-up café.exe"
+          go build -ldflags="-linkmode=external -extldflags=-static" -o "$binary" .
+          objdump -p "$binary" > target/pe-imports.txt
+          grep -E '^Subsystem[[:space:]]|DLL Name:' target/pe-imports.txt
+          grep -E '^Subsystem[[:space:]]+0+3[[:space:]]' target/pe-imports.txt
+          if grep -Ei 'DLL Name: (libgcc|libwinpthread|libstdc\+\+|popup_link_probe|webview2)' target/pe-imports.txt; then
+            exit 1
+          fi
+          "$binary"

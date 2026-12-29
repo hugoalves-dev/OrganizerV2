@@ -1,0 +1,20 @@
+[package]
+name = "organizer-popup"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.6.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+drag = "2.2.0"
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+winit = { version = "0.30.12", default-features = false, features = ["rwh_06"] }

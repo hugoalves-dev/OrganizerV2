@@ -1,6 +1,6 @@
 // Generated bindings are checked at build/test time before embedding.
 // Keep each notification inside its own helper process to isolate event data.
-import { Details, Ready, StartDrag, Action, Close } from './bindings/github.com/vitorhugo-java/organizerv2-popup/popupservice.js';
+import { Details, Ready, StartDrag, Action, Close } from './bindings/github.com/vitorhugo-java/organizerv2/internal/popup/linux/popupservice.js';
 
 window.popupDiagnostic?.('main-module', 'main.js and imports loaded');
 const el = id => document.getElementById(id);

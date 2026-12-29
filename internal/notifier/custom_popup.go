@@ -10,8 +10,6 @@ import (
     "strings"
     "net"
     "net/http"
-    "os"
-    "runtime"
     "os/exec"
     "path/filepath"
     "sync"
@@ -20,9 +18,8 @@ import (
     "github.com/vitorhugo-java/organizerv2/internal/config"
 )
 
-// customPopupLauncher starts an optional, platform-specific Wails helper.
-// The headless watcher never links CGO/WebView or AGPL code. Actions use
-// the same event registry and file-action handler as native Windows toasts.
+// customPopupLauncher starts the platform popup as a private mode of the
+// Organizer executable. Actions reuse the same event registry and handler.
 type customPopupLauncher struct {
     executable string
     handler *windowsNotificationActionHandler
@@ -48,14 +45,6 @@ func (l *customPopupLauncher) Show(event notificationEvent, cfg config.Notificat
     defer func(){<-l.slots}()
     select { case <-l.closed: return fmt.Errorf("popup launcher is closing"); default: }
 
-    // Helper is installed next to the watcher executable. It has its own
-    // Go module, build and license policy. Never search PATH for arbitrary
-    // executables bearing this name.
-    helperName := "organizer-popup"
-    if runtime.GOOS == "windows" { helperName += ".exe" }
-    helper := filepath.Join(filepath.Dir(l.executable), helperName)
-    if fi,err:=os.Stat(helper);err!=nil || fi.IsDir() { return fmt.Errorf("custom popup helper not installed next to organizer executable") }
-
     listener,err:=net.Listen("tcp","127.0.0.1:0")
     if err!=nil{return fmt.Errorf("cannot bind local popup callback: %w",err)}
     defer listener.Close()
@@ -68,7 +57,7 @@ func (l *customPopupLauncher) Show(event notificationEvent, cfg config.Notificat
     auth:=func(r *http.Request) bool {
         supplied:=r.Header.Get("X-Organizer-Key")
         return subtle.ConstantTimeCompare([]byte(supplied),[]byte(token))==1 &&
-            r.Header.Get("Origin")=="" // helper uses Go http.Client, not browser fetch
+            r.Header.Get("Origin")=="" // native popup clients do not send a browser Origin
     }
     mux.HandleFunc("/ready",func(w http.ResponseWriter,r *http.Request){
         if r.Method!="POST"||!auth(r){http.Error(w,"unauthorized",http.StatusUnauthorized);return}
@@ -109,9 +98,8 @@ func (l *customPopupLauncher) Show(event notificationEvent, cfg config.Notificat
 
     args,err:=popupCommandArgs(event,cfg,shortcuts,listener.Addr().String(),token)
     if err!=nil{return fmt.Errorf("build popup arguments: %w",err)}
-    cmd:=exec.Command(helper,args...)
-    // A GUI-subsystem executable has no console. Always capture child stdout
-    // and stderr; otherwise a Wails startup failure only reports exit status 1.
+    cmd:=popupChildCommand(l.executable,args)
+    // Capture child stdout/stderr so popup startup failures reach the parent.
     // Keep the last few KiB bounded even if the helper is chatty.
     diagnostics:=&popupDiagnosticLog{}
     cmd.Stdout=diagnostics
@@ -150,8 +138,15 @@ func (l *customPopupLauncher) Show(event notificationEvent, cfg config.Notificat
     }
 }
 
+func popupChildCommand(executable string, popupArgs []string) *exec.Cmd {
+    childArgs := append([]string{"--internal-popup"}, popupArgs...)
+    cmd := exec.Command(executable, childArgs...)
+    configurePopupChild(cmd)
+    return cmd
+}
 
-// popupCommandArgs constructs the argument vector consumed by organizer-popup.
+
+// popupCommandArgs constructs the argument vector consumed by internal popup mode.
 // Go's flag package requires --bool=value. Passing a bool as two arguments
 // makes flag.Parse stop at the bare "true"/"false", skipping later flags.
 func popupCommandArgs(event notificationEvent, cfg config.NotificationConfig, shortcuts []resolvedShortcut, callback, token string) ([]string, error) {

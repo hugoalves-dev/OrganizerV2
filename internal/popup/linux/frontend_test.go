@@ -1,4 +1,6 @@
-package main
+//go:build linux && cgo && amd64
+
+package linuxpopup
 
 import (
 	"io/fs"
@@ -17,17 +19,25 @@ func TestEmbeddedFrontendHasWorkingBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const bindingPath = "bindings/github.com/vitorhugo-java/organizerv2/internal/popup/linux/popupservice.js"
 	for _, name := range []string{
 		"index.html",
 		"main.js",
-		"bindings/github.com/vitorhugo-java/organizerv2-popup/popupservice.js",
+		bindingPath,
 	} {
 		data, err := fs.ReadFile(content, name)
 		if err != nil || len(data) == 0 {
 			t.Fatalf("required popup asset %s missing or empty: %v", name, err)
 		}
 	}
-	bindings, err := fs.ReadFile(content, "bindings/github.com/vitorhugo-java/organizerv2-popup/popupservice.js")
+	main, err := fs.ReadFile(content, "main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(main), bindingPath) {
+		t.Fatalf("main.js does not import generated Wails binding %s", bindingPath)
+	}
+	bindings, err := fs.ReadFile(content, bindingPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +59,7 @@ func TestEmbeddedFrontendHasWorkingBindings(t *testing.T) {
 	}
 
 	server := popupDiagnosticHandler(application.BundledAssetFileServer(assets))
-	for _, path := range []string{"/", "/main.js", "/bindings/github.com/vitorhugo-java/organizerv2-popup/popupservice.js", "/wails/runtime.js"} {
+	for _, path := range []string{"/", "/main.js", "/bindings/github.com/vitorhugo-java/organizerv2/internal/popup/linux/popupservice.js", "/wails/runtime.js"} {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusOK {

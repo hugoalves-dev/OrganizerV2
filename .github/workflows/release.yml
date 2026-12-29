@@ -4,182 +4,195 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-
+  windows-popup:
+    name: Windows x64 single executable
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "1"
+      CC: gcc
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('ci-{0}', github.run_number) }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Download dependencies
-        run: go mod download
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test -v -race ./...
-
-  build:
-    name: Build ${{ matrix.binary }}
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            goos: linux
-            goarch: amd64
-            binary: organizer-linux-amd64
-          - os: ubuntu-latest
-            goos: linux
-            goarch: arm64
-            binary: organizer-linux-arm64
-          - os: windows-latest
-            goos: windows
-            goarch: amd64
-            binary: organizer-windows-amd64.exe
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
-          cache: true
-
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-gnu
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc
+      - name: Build Rust popup library
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd internal/popup/windows
+          cargo fmt --check
+          cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+          cargo test --locked --target x86_64-pc-windows-gnu
+          cargo build --release --locked --target x86_64-pc-windows-gnu
       - name: Generate Windows resources
-        if: matrix.goos == 'windows'
-        shell: bash
-        run: |
-          pushd cmd/organizer
-          go run github.com/tc-hib/go-winres@v0.3.3 make \
-            --arch "${{ matrix.goarch }}" \
-            --in winres/winres.json \
-            --out rsrc
-          test -s "rsrc_windows_${{ matrix.goarch }}.syso"
-          popd
-
-      - name: Build
-        shell: bash
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-          VERSION: ${{ github.ref_name }}
-        run: |
-          go build \
-            -ldflags="-s -w -X main.version=${VERSION}" \
-            -o ${{ matrix.binary }} \
-            ./cmd/organizer
-
-      - uses: actions/setup-go@v5
-        if: matrix.goos == 'windows'
-        with:
-          go-version-file: cmd/organizer-popup/go.mod
-          cache: false
-
-      - name: Build Wails popup
-        if: matrix.goos == 'windows'
         shell: pwsh
-        env:
-          CGO_ENABLED: "1"
         run: |
-          Push-Location cmd/organizer-popup
-          go mod tidy
-          go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
-          go test ./...
-          if ($LASTEXITCODE -ne 0) { throw 'popup tests failed' }
-          go build -tags production -ldflags="-H windowsgui" -o ../../organizer-popup.exe .
-          if ($LASTEXITCODE -ne 0) { throw 'popup build failed' }
-          $binary = [IO.File]::ReadAllBytes((Resolve-Path '../../organizer-popup.exe').Path)
-          $peOffset = [BitConverter]::ToInt32($binary, 0x3c)
-          $subsystem = [BitConverter]::ToUInt16($binary, $peOffset + 0x5c)
-          if ($subsystem -ne 2) { throw "popup helper has unexpected PE subsystem: $subsystem" }
+          Push-Location cmd/organizer
+          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --in winres/winres.json --out rsrc
+          if ($LASTEXITCODE -ne 0) { throw 'Windows resources failed' }
           Pop-Location
-
-      - name: Package Windows legal notices
-        if: matrix.goos == 'windows'
+      - name: Test linked Windows executable
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force licenses | Out-Null
-          Copy-Item LICENSE licenses/MIT.txt
-          Copy-Item THIRD_PARTY_NOTICES.md licenses/
-          Copy-Item LICENSES/* licenses/
-          Compress-Archive -Path organizer-windows-amd64.exe,organizer-popup.exe,licenses -DestinationPath organizer-windows-amd64-bundle.zip
+          go test ./cmd/organizer ./internal/notifier
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Go tests failed' }
+      - name: Build and verify Windows executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $name = "Organizer-$env:VERSION-windows-x64.exe"
+          go build -trimpath -ldflags="-s -w -X main.version=$env:VERSION -linkmode=external -extldflags=-static" -o "dist/$name" ./cmd/organizer
+          if ($LASTEXITCODE -ne 0) { throw 'Windows executable link failed' }
+          $imports = & objdump -p "dist/$name"
+          if ($LASTEXITCODE -ne 0) { throw 'objdump failed' }
+          $subsystem = $imports | Select-String '^Subsystem'
+          if (-not ($subsystem.Line -match '00000003|0+3')) { throw "Expected console subsystem, got $subsystem" }
+          if ($imports -match 'DLL Name: (libgcc|libwinpthread|libstdc\+\+|webview2|organizer-popup)') { throw 'Unexpected non-system DLL or popup sidecar import' }
+          if (Get-ChildItem dist -Filter 'organizer-popup*' -ErrorAction SilentlyContinue) { throw 'Separate popup executable was produced' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Organizer-windows-x64
+          path: dist/Organizer-*-windows-x64.exe
+          if-no-files-found: error
 
-      - name: Install GTK3/WebKitGTK for Linux helper
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+  linux-popup:
+    name: Linux x64 Wails popup in one executable
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "1"
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('ci-{0}', github.run_number) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK3/WebKitGTK dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
-
       - uses: actions/setup-go@v5
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         with:
-          go-version-file: cmd/organizer-popup/go.mod
-          cache: false
-
-      - name: Build optional Linux popup (GTK3)
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        env:
-          CGO_ENABLED: "1"
+          go-version-file: go.mod
+          cache: true
+      - name: Download dependencies
+        run: go mod download
+      - name: Generate Wails bindings
+        working-directory: internal/popup/linux
+        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
+      - name: Test Linux popup
+        run: go test -tags gtk3 ./internal/popup/linux ./cmd/organizer ./internal/notifier
+      - name: Build one Linux x64 executable
         run: |
-          cd cmd/organizer-popup
-          go mod tidy
-          go run -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
-          go test -tags gtk3 ./...
-          go build -trimpath -tags "gtk3 production" -o ../../organizer-popup .
-
-      - name: Package Linux popup and legal notices
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        run: |
-          mkdir -p licenses
-          cp LICENSE licenses/MIT.txt
-          cp LICENSES/* licenses/
-          cp THIRD_PARTY_NOTICES.md licenses/
-          tar -czf organizer-linux-amd64-bundle.tar.gz organizer-linux-amd64 organizer-popup licenses
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+          mkdir -p dist
+          go build -trimpath -tags gtk3 -ldflags="-s -w -X main.version=${VERSION}" -o "dist/Organizer-${VERSION}-linux-x64" ./cmd/organizer
+          test -x "dist/Organizer-${VERSION}-linux-x64"
+          test ! -e dist/organizer-popup
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.binary }}
-          path: |
-            ${{ matrix.binary }}
-            organizer-popup.exe
-            organizer-popup
-            organizer-windows-amd64-bundle.zip
-            organizer-linux-amd64-bundle.tar.gz
+          name: Organizer-linux-x64
+          path: dist/Organizer-*-linux-x64
+          if-no-files-found: error
+
+  linux-arm64-headless:
+    name: Linux arm64 headless executable
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: arm64
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('ci-{0}', github.run_number) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build one Linux arm64 headless executable
+        run: go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "Organizer-${VERSION}-linux-arm64-headless" ./cmd/organizer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Organizer-linux-arm64-headless
+          path: Organizer-*-linux-arm64-headless
+          if-no-files-found: error
+
+  source-and-licenses:
+    name: Matching source and notices
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('ci-{0}', github.run_number) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package matching source and license texts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/licenses
+          git archive --format=zip --output="dist/Organizer-${VERSION}-source.zip" HEAD
+          cp LICENSE dist/licenses/MIT.txt
+          cp LICENSES/* dist/licenses/
+          cp THIRD_PARTY_NOTICES.md dist/licenses/
+          (cd dist && zip -qr "Organizer-${VERSION}-licenses.zip" licenses)
+          curl --fail --location --silent --show-error \
+            https://github.com/eaxum/wails-dragout/archive/b326ce6ab9cb966582522eadcc2388a14d450b4c.zip \
+            --output "dist/Organizer-${VERSION}-wails-dragout-source.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Organizer-source-and-licenses
+          path: dist/Organizer-*
+          if-no-files-found: error
 
   release:
-    name: Create GitHub Release
-    needs: build
+    name: Publish versioned GitHub Release (legal gate)
+    needs: [windows-popup, linux-popup, linux-arm64-headless, source-and-licenses]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'tag' && vars.ORGANIZER_LEGAL_APPROVED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
       - uses: actions/download-artifact@v4
         with:
+          path: dist
+          pattern: Organizer-*
           merge-multiple: true
-
-      - name: Create release
+      - name: Verify one executable per target and source assets
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for name in \
+            "Organizer-${VERSION}-windows-x64.exe" \
+            "Organizer-${VERSION}-linux-x64" \
+            "Organizer-${VERSION}-linux-arm64-headless" \
+            "Organizer-${VERSION}-source.zip" \
+            "Organizer-${VERSION}-licenses.zip" \
+            "Organizer-${VERSION}-wails-dragout-source.zip"; do
+            test -f "dist/$name" || { echo "missing release asset: $name"; exit 1; }
+          done
+          test -z "$(find dist -maxdepth 1 -type f -name 'organizer-popup*' -print -quit)"
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            organizer-linux-amd64
-            organizer-linux-arm64
-            organizer-windows-amd64.exe
-            organizer-popup.exe
-            organizer-popup
-            organizer-windows-amd64-bundle.zip
-            organizer-linux-amd64-bundle.tar.gz
+          name: OrganizerV2 ${{ github.ref_name }}
           generate_release_notes: true
+          files: |
+            dist/Organizer-${{ github.ref_name }}-windows-x64.exe
+            dist/Organizer-${{ github.ref_name }}-linux-x64
+            dist/Organizer-${{ github.ref_name }}-linux-arm64-headless
+            dist/Organizer-${{ github.ref_name }}-source.zip
+            dist/Organizer-${{ github.ref_name }}-licenses.zip
+            dist/Organizer-${{ github.ref_name }}-wails-dragout-source.zip

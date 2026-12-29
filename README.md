@@ -37,39 +37,15 @@ cd organizerv2
 go build -o organizer ./cmd/organizer
 ```
 
-#### Build the branded Windows executable
+#### Build the Windows popup executable
 
-The Windows icon resource is generated at build time from the committed multi-resolution ICO. The generated `.syso` file is ignored by Git.
+The Windows x64 release is one Go executable with the Rust/egui popup statically linked. It requires Go 1.27.2+, Rust stable, the `x86_64-pc-windows-gnu` Rust target, and MSYS2 MINGW64 with `mingw-w64-x86_64-gcc`. The Windows icon resource is generated at build time from the committed multi-resolution ICO; generated `.syso` files are ignored.
 
-PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force dist | Out-Null
-Push-Location cmd/organizer
-go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --in winres/winres.json --out rsrc
-Pop-Location
-$env:GOOS = "windows"
-$env:GOARCH = "amd64"
-$env:CGO_ENABLED = "0"
-go build -trimpath -ldflags="-s -w" -o dist/organizer-windows-amd64.exe ./cmd/organizer
-```
-
-Bash:
-
-```bash
-mkdir -p dist
-(
-  cd cmd/organizer
-  go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --in winres/winres.json --out rsrc
-)
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags="-s -w" \
-  -o dist/organizer-windows-amd64.exe ./cmd/organizer
-```
+The release workflow is the canonical build. For a local build, follow the complete commands in [`docs/issue-17-custom-popup.md`](docs/issue-17-custom-popup.md), including building the Rust static library before the CGO Go executable.
 
 Branding assets are stored under [`assets/branding`](assets/branding). The editable source is `organizer.svg`; `organizer.png` is intended for documentation and future tooling; `organizer.ico` is embedded in Windows builds.
 
-Requires **Go 1.25+**.
+Requires **Go 1.27.2+** for the integrated Linux Wails package. Windows builds also require Rust and MinGW.
 
 ---
 
@@ -138,11 +114,11 @@ Global flags: `--config <path>`, `--log-level <level>`
 
 ## Notifications
 
-Custom Windows notifications use the separate `organizer-popup.exe` Wails v3 helper. Add it next to `organizer.exe` or the watcher falls back to its original native toast. By default `notifications.provider` is `custom` (including old YAML); `provider: native` always uses the old notifier. The helper uses `eaxum/wails-dragout` for native copy-only file drag-out; it does not delete the source after a drop. The requested Move/Copy/Link modifier negotiation is not yet supported. Linux amd64 can use the **experimental** GTK3/WebKit2GTK 4.1 helper (built with `-tags gtk3`) on X11 or Wayland, but native drag-out remains unverified until separately tested on each desktop; when unavailable the notifier falls back to `notify-send`. See [integration and build](docs/issue-17-custom-popup.md), [acceptance matrix](docs/issue-17-acceptance.md), [license audit](docs/issue-17-license-audit.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+By default `notifications.provider` is `custom` (including old YAML); `provider: native` selects the existing native notifier. The custom popup runs as a private mode of the same Organizer executable. Windows uses a native Rust/egui popup with drag-rs; Linux x64 uses the existing Wails/GTK3 popup. Windows drag-out is copy-only, and the original file is preserved. Linux drag-out remains experimental and must be validated separately on X11 and native Wayland. Linux arm64 remains headless and uses `notify-send`. Releases use one executable per target with names such as `Organizer-v0.0.175-windows-x64.exe`, `Organizer-v0.0.175-linux-x64`, and `Organizer-v0.0.175-linux-arm64-headless`. See [integration and build](docs/issue-17-custom-popup.md), [acceptance matrix](docs/issue-17-acceptance.md), [issue #28 acceptance](docs/issue-28-acceptance.md), [license audit](docs/issue-17-license-audit.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ### Linux
 
-By default the organizer tries the optional GTK3 custom helper on an active graphical session, then falls back to `notify-send`. Only Linux amd64 helper artifacts are currently built; other architectures stay native. Install dependencies compatible with the helper build: `libgtk-3-0` and `libwebkit2gtk-4.1-0` (distro names vary). Desktop X11/Wayland drag-out is **experimental**, not certified. Build details and the manual test matrix are documented in `docs/issue-17-custom-popup.md` and `docs/issue-17-acceptance.md`.
+On Linux x64, the same executable starts the Wails popup in an active graphical session and falls back to `notify-send` if startup fails. Install `libgtk-3-0` and `libwebkit2gtk-4.1-0` (package names vary by distribution). Linux arm64 builds remain headless and use native notifications. X11 and native Wayland drag-out are **experimental** and must be validated independently; a successful build or XWayland run is not proof of native Wayland support. Build details and manual checks are in `docs/issue-17-custom-popup.md`, `docs/issue-17-acceptance.md`, and `docs/issue-28-acceptance.md`.
 
 Native fallback notifications are delivered via `notify-send`. Install it with your package manager:
 
@@ -167,7 +143,7 @@ The **Open Location** action opens the folder via `xdg-open`. Linux notification
 
 The custom popup **defers by default during fullscreen games, borderless windows and fullscreen video**, even if the YAML lacks the new settings. Windows shell notification state is checked first, with foreground-window bounds as an additional heuristic. Up to eight file notifications are queued in memory, kept for at most ten minutes, then shown sequentially when fullscreen ends. Expired entries and files that no longer exist are skipped. Closing the watcher discards the queue. To override: `notifications.custom.fullscreen_behavior: silent` discards fullscreen notifications, `show` restores immediate popups, and `notifications.custom.respect_fullscreen: false` bypasses the check entirely. Native Windows toasts and Linux notifications are unchanged. Detection is best-effort; exclusive games, DPI and multi-monitor layouts need manual validation.
 
-Each organized file produces the custom popup when its optional helper is available, otherwise the original Windows toast. Both use the existing action handler and event registry.
+Each organized file produces the custom popup from the same executable. If the popup fails before READY, Windows falls back to its native toast and Linux falls back to `notify-send`. Both paths use the existing action handler and event registry.
 
 | Interaction | Description |
 |---|---|
@@ -177,7 +153,7 @@ Each organized file produces the custom popup when its optional helper is availa
 | **Confirm** | If another destination is selected, moves the file there and acknowledges the notification without opening it. |
 | Click the notification body | No action. Explicit buttons are required. |
 
-The toast intentionally exposes only **Open Location**, **Open File**, and **Confirm**. Shortcut names are visible in **Move file to**, but callbacks carry only opaque IDs. File paths and destination directories are resolved from the running process's in-memory event registry and normalized configuration, never from callback text.
+The notification exposes **Open Location**, **Open File**, and **Confirm**. Shortcut names are visible in **Move file to**, but callbacks carry only opaque IDs. File paths and destination directories are resolved from the running process's in-memory event registry and normalized configuration, never from callback text.
 
 Transfer collisions are resolved as `file (2).ext`, `file (3).ext`, and so on. Existing files are never overwritten.
 
@@ -241,4 +217,4 @@ Place a shortcut to `organizer.exe start` in:
 
 ## License
 
-Original OrganizerV2 source is MIT — see [LICENSE](LICENSE). The optional Wails popup links AGPL-3.0-licensed `eaxum/wails-dragout`. Builds distributing that helper must meet applicable AGPL conditions for the combined work, including license notices and Corresponding Source. Choosing the native provider at runtime does not remove AGPL code from the helper. See [LICENSES](LICENSES), [third-party notices](THIRD_PARTY_NOTICES.md), [technical license audit](docs/issue-17-license-audit.md) and [integration guidance](docs/issue-17-custom-popup.md).
+Original OrganizerV2 source is MIT — see [LICENSE](LICENSE). Windows includes the Rust/egui popup in the same executable and does not link the AGPL drag-out dependency. Linux x64 includes Wails and AGPL-3.0-licensed `eaxum/wails-dragout` in its single executable. The release workflow requires `ORGANIZER_LEGAL_APPROVED=true` after qualified legal approval and includes version-matched source and license archives. See [LICENSES](LICENSES), [third-party notices](THIRD_PARTY_NOTICES.md), [technical license audit](docs/issue-17-license-audit.md), and [integration guidance](docs/issue-17-custom-popup.md).

@@ -37,3 +37,10 @@ go.work.sum
 
 # Generated Windows resources
 *.syso
+
+# Rust static-library build output
+/internal/popup/windows/target/
+
+# Wails bindings are generated in CI and local builds
+/internal/popup/linux/assets/bindings/*
+!/internal/popup/linux/assets/bindings/.gitkeep

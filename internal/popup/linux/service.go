@@ -1,4 +1,6 @@
-package main
+//go:build linux && cgo && amd64
+
+package linuxpopup
 import (
  "context"
  "errors"

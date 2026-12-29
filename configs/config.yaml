@@ -86,10 +86,9 @@ fallback_category: Others
 # Desktop notifications after each move.
 notifications:
   enabled: true
-  # custom starts an optional Wails helper; native preserves the old notifier.
-  # Linux uses experimental GTK3 drag-out if the helper and GUI are available.
-  # Otherwise it falls back to notify-send (no certified native Wayland drag).
-  # Missing helper or startup failure automatically uses native.
+  # custom starts the popup as a private mode of the same Organizer executable.
+  # Windows uses Rust/egui; Linux amd64 uses Wails with GTK3/WebKitGTK 4.1.
+  # Linux drag-out remains experimental; headless/unsupported builds use the native fallback.
   provider: custom
   custom:
     position: bottom_right

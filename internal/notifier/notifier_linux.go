@@ -53,7 +53,7 @@ func newPlatform(cfg config.NotificationConfig) Notifier {
         if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
             log.Println("[notifier] no graphical session; using notify-send")
         } else if executable, err := os.Executable(); err != nil {
-            log.Printf("[notifier] cannot locate Wails helper: %v", err)
+            log.Printf("[notifier] cannot locate Organizer executable for popup: %v", err)
         } else {
             registry := newNotificationEventRegistry(defaultEventRegistryOptions())
             shortcuts := newNotificationShortcutResolver(cfg.Shortcuts)

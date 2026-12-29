@@ -43,8 +43,8 @@ func TestPopupCommandArgsParsedByHelper(t *testing.T) {
             args,err:=popupCommandArgs(event,cfg,shortcuts,"127.0.0.1:12345","secret")
             if err!=nil{t.Fatal(err)}
 
-            // Match organizer-popup's actual flag names, types and defaults.
-            fs:=flag.NewFlagSet("organizer-popup",flag.ContinueOnError)
+            // Match the internal popup mode's actual flag names, types and defaults.
+            fs:=flag.NewFlagSet("organizer-internal-popup",flag.ContinueOnError)
             parsedFile:=fs.String("file","","")
             category:=fs.String("category","","")
             duration:=fs.Int("duration",15,"")

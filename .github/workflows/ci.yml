@@ -98,8 +98,16 @@ jobs:
           $exe = Join-Path $dir 'Organizer-ci-windows-x64.exe'
           Copy-Item dist/Organizer-ci-windows-x64.exe $exe
           $popupArgs = @('--internal-popup','--file',(Join-Path $dir '日本語 file.zip'),'--category','Compacted','--event','ci','--callback','192.0.2.1:45219','--token','ci-token','--duration','15','--position','bottom_right','--drag-enabled=true','--choices','[{"id":"current","name":"Downloads"}]','--open-file=true','--open-location=true','--confirm=true')
-          & $exe @popupArgs 2>&1 | Out-Null
-          if ($LASTEXITCODE -ne 2) { throw "Expected early private-mode validation exit 2, got $LASTEXITCODE" }
+          $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+          $startInfo.FileName = $exe
+          $startInfo.UseShellExecute = $false
+          $startInfo.RedirectStandardError = $true
+          $startInfo.CreateNoWindow = $true
+          foreach ($argument in $popupArgs) { [void]$startInfo.ArgumentList.Add([string]$argument) }
+          $process = [System.Diagnostics.Process]::Start($startInfo)
+          if (-not $process.WaitForExit(15000)) { $process.Kill(); throw 'Internal popup validation process timed out' }
+          $diagnostics = $process.StandardError.ReadToEnd()
+          if ($process.ExitCode -ne 2) { throw "Expected early private-mode validation exit 2, got $($process.ExitCode): $diagnostics" }
       - uses: actions/upload-artifact@v4
         with:
           name: Organizer-ci-windows-x64

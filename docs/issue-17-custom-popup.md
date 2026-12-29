@@ -35,7 +35,7 @@ The popup-capable Linux build currently targets amd64. Install `pkg-config`, `li
 
 ```bash
 cd internal/popup/linux
-go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
+go run -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
 cd ../../..
 CGO_ENABLED=1 go test -tags gtk3 ./internal/popup/linux ./cmd/organizer ./internal/notifier
 CGO_ENABLED=1 go build -trimpath -tags gtk3 -o Organizer-linux-x64 ./cmd/organizer

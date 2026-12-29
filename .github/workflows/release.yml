@@ -92,7 +92,7 @@ jobs:
         run: go mod download
       - name: Generate Wails bindings
         working-directory: internal/popup/linux
-        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
+        run: go run -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.32 generate bindings -b -d ./assets/bindings
       - name: Test Linux popup
         run: go test -tags gtk3 ./internal/popup/linux ./cmd/organizer ./internal/notifier
       - name: Build one Linux x64 executable

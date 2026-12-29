@@ -23,14 +23,14 @@ Compare release builds of v0.0.174 (Go/Wails helper) and the Rust/egui popup on 
 - drag start-to-native-cursor latency;
 - Windows version, CPU, GPU, memory, WebView2 version, Go/Rust versions, and build flags.
 
-| Build | Cold READY median/p95 | Warm READY median/p95 | Process-tree memory/CPU | Drag latency median/p95 |
+| Build | First-process READY median/p95 | Warm-process READY median/p95 | Max private / working set; warm CPU median/p95 | Drag latency |
 |---|---|---|---|---|
-| v0.0.174 Wails helper | Pending measurement | Pending measurement | Pending measurement | Manual measurement pending |
-| Rust/egui single executable | Pending measurement | Pending measurement | Pending measurement | Manual measurement pending |
+| v0.0.174 Wails helper | 694.47 / 694.47 ms | 645.23 / 707.83 ms | 213.20 / 356.63 MB; 1906.25 / 2093.75 ms | Manual measurement pending |
+| Rust/egui single executable | 868.73 / 868.73 ms | 899.87 / 1077.77 ms | 110.28 / 101.46 MB; 500.00 / 609.38 ms | Manual measurement pending |
 
-Do not claim startup improvement or publish performance conclusions until these values are recorded from the same machine. The release gate requires measurable startup improvement with no material regression.
+These 20-run samples were captured on the same Windows x64 host. The Rust popup used about 48% less peak private memory, 72% less peak working set, and 74% less warm CPU time, but its READY median was about 39% slower and its warm p95 about 52% slower. The process-per-notification implementation therefore **fails the issue's startup-improvement gate**, despite its resource reductions. Raw samples are in [issue-28-benchmark-results.csv](issue-28-benchmark-results.csv). No startup improvement claim is made.
 
-Run `tools/popup-benchmark.ps1 -WailsPopup <v0.0.174 organizer-popup.exe> -RustOrganizer <new Organizer exe> -Runs 20 -DurationSeconds 6 -OutputPath <report.csv>`. For one long-lived manual UI pass, use `-Runs 1 -DurationSeconds 120` and close each popup after checking it. Drag-initiation latency is a manual desktop measurement; record it alongside the CSV.
+Run `tools/popup-benchmark.ps1 -WailsPopup <v0.0.174 organizer-popup.exe> -RustOrganizer <new Organizer exe> -Runs 20 -DurationSeconds 6 -OutputPath <report.csv>`. The CSV stores snapshots 250 ms and 750 ms after READY; CPU is cumulative through the 750 ms sample. For one long-lived manual UI pass, use `-Runs 1 -DurationSeconds 120` and close each popup after checking it. Drag-initiation latency is a manual desktop measurement; record it alongside the CSV.
 
 ## Manual desktop checks
 

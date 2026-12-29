@@ -8,6 +8,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$invariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
+[System.Threading.Thread]::CurrentThread.CurrentCulture = $invariantCulture
+[System.Threading.Thread]::CurrentThread.CurrentUICulture = $invariantCulture
 
 function ConvertTo-NativeArgument([string]$Value) {
     if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
@@ -127,9 +130,26 @@ function Invoke-PopupTrial([string]$Name, [string]$Executable, [bool]$InternalMo
         $context.Response.StatusCode = 204
         $context.Response.Close()
         $watch.Stop()
-        Start-Sleep -Milliseconds 750
-        $usage = Get-ProcessTreeUsage $process.Id
-        if (-not $process.WaitForExit(($DurationSeconds + 15) * 1000)) {
+        Start-Sleep -Milliseconds 250
+        $usageFirst = Get-ProcessTreeUsage $process.Id
+        Start-Sleep -Milliseconds 500
+        $usageLast = Get-ProcessTreeUsage $process.Id
+        $deadline = [DateTime]::UtcNow.AddSeconds($DurationSeconds + 15)
+        $nextRequest = $listener.GetContextAsync()
+        while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            if (-not $nextRequest.Wait(100)) { continue }
+            $requestContext = $nextRequest.GetAwaiter().GetResult()
+            $expectedPath = $requestContext.Request.Url.AbsolutePath -in @('/ready', '/action')
+            $authorized = $requestContext.Request.Headers['X-Organizer-Key'] -ceq $token
+            if ($expectedPath -and $authorized -and $requestContext.Request.Headers['Origin'] -eq '') {
+                $requestContext.Response.StatusCode = 204
+            } else {
+                $requestContext.Response.StatusCode = 401
+            }
+            $requestContext.Response.Close()
+            $nextRequest = $listener.GetContextAsync()
+        }
+        if (-not $process.HasExited) {
             $process.Kill()
             throw "$Name run $RunNumber did not dismiss after the configured timeout"
         }
@@ -139,10 +159,11 @@ function Invoke-PopupTrial([string]$Name, [string]$Executable, [bool]$InternalMo
             Run = $RunNumber
             CacheState = if ($RunNumber -eq 1) { 'first-process' } else { 'warm-cache' }
             ReadyMs = [Math]::Round($watch.Elapsed.TotalMilliseconds, 2)
-            ProcessCount = $usage.ProcessCount
-            PrivateMB = $usage.PrivateMB
-            WorkingSetMB = $usage.WorkingSetMB
-            CpuMs = $usage.CpuMs
+            ProcessCount = [Math]::Max($usageFirst.ProcessCount, $usageLast.ProcessCount)
+            PrivateMB = [Math]::Max($usageFirst.PrivateMB, $usageLast.PrivateMB)
+            WorkingSetMB = [Math]::Max($usageFirst.WorkingSetMB, $usageLast.WorkingSetMB)
+            CpuMs = $usageLast.CpuMs
+            SnapshotAfterReadyMs = '250;750'
             ExitCode = $process.ExitCode
         }
     }
@@ -157,6 +178,7 @@ if ($SelfTest) {
     $quoted = ConvertTo-NativeArgument 'C:\Organizer Test 日本語\file name.zip'
     if ($quoted -ne '"C:\Organizer Test 日本語\file name.zip"') { throw "Argument quoting failed: $quoted" }
     if ((Get-Percentile -Values @(1, 2, 3, 4, 5) -Percentile 95) -ne 5) { throw 'Percentile calculation failed' }
+    if (([double]1.5).ToString() -ne '1.5') { throw 'Numeric CSV formatting is not invariant' }
     'Benchmark helper checks passed.'
     exit 0
 }
@@ -169,6 +191,7 @@ if (-not (Test-Path -LiteralPath $RustOrganizer -PathType Leaf)) { throw "Rust O
 
 $sampleFile = Join-Path $env:TEMP ("Organizer benchmark " + [guid]::NewGuid().ToString('N') + ' 日本語 file.txt')
 Set-Content -LiteralPath $sampleFile -Value 'Organizer popup benchmark sample' -NoNewline
+Write-Host "Sample file for this run: $sampleFile"
 $results = [System.Collections.Generic.List[object]]::new()
 for ($run = 1; $run -le $Runs; $run++) {
     $results.Add((Invoke-PopupTrial 'v0.0.174-wails' $WailsPopup $false $run $sampleFile))
@@ -183,8 +206,12 @@ $summary = foreach ($group in ($results | Group-Object Implementation, CacheStat
         Runs = $ready.Count
         ReadyMedianMs = [Math]::Round((Get-Percentile $ready 50), 2)
         ReadyP95Ms = [Math]::Round((Get-Percentile $ready 95), 2)
+        MedianPrivateMB = [Math]::Round((Get-Percentile @($group.Group | ForEach-Object { [double]$_.PrivateMB }) 50), 2)
         MaxPrivateMB = [Math]::Round((($group.Group | Measure-Object -Property PrivateMB -Maximum).Maximum), 2)
+        MedianWorkingSetMB = [Math]::Round((Get-Percentile @($group.Group | ForEach-Object { [double]$_.WorkingSetMB }) 50), 2)
         MaxWorkingSetMB = [Math]::Round((($group.Group | Measure-Object -Property WorkingSetMB -Maximum).Maximum), 2)
+        MedianCpuMs = [Math]::Round((Get-Percentile @($group.Group | ForEach-Object { [double]$_.CpuMs }) 50), 2)
+        CpuP95Ms = [Math]::Round((Get-Percentile @($group.Group | ForEach-Object { [double]$_.CpuMs }) 95), 2)
         MaxCpuMs = [Math]::Round((($group.Group | Measure-Object -Property CpuMs -Maximum).Maximum), 2)
     }
 }

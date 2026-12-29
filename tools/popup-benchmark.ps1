@@ -1,7 +1,8 @@
 param(
     [string]$WailsPopup,
     [string]$RustOrganizer,
-    [ValidateRange(3, 100)][int]$Runs = 20,
+    [ValidateRange(1, 100)][int]$Runs = 20,
+    [ValidateRange(1, 3600)][int]$DurationSeconds = 6,
     [string]$OutputPath = (Join-Path $env:TEMP ("organizer-popup-benchmark-" + [guid]::NewGuid().ToString('N') + '.csv')),
     [switch]$SelfTest
 )
@@ -89,7 +90,7 @@ function Invoke-PopupTrial([string]$Name, [string]$Executable, [bool]$InternalMo
         '--event', "benchmark-$RunNumber",
         '--callback', "127.0.0.1:$port",
         '--token', $token,
-        '--duration', '6',
+        '--duration', [string]$DurationSeconds,
         '--position', 'bottom_right',
         '--drag-enabled=true',
         '--choices', $choices,
@@ -99,14 +100,22 @@ function Invoke-PopupTrial([string]$Name, [string]$Executable, [bool]$InternalMo
     )
     if ($InternalMode) { $arguments = @('--internal-popup') + $arguments }
     $argumentLine = (@($arguments | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join ' ')
+    $logId = [guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $env:TEMP "organizer-popup-benchmark-$logId.stdout.log"
+    $stderrPath = Join-Path $env:TEMP "organizer-popup-benchmark-$logId.stderr.log"
 
     $process = $null
     try {
         $ready = $listener.GetContextAsync()
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $process = Start-Process -FilePath $Executable -ArgumentList $argumentLine -PassThru
+        Write-Host "Benchmark $Name run $RunNumber"
+        $process = Start-Process -FilePath $Executable -ArgumentList $argumentLine -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
         if (-not $ready.Wait([TimeSpan]::FromSeconds(20))) {
-            throw "$Name run $RunNumber did not send READY within 20 seconds"
+            $process.Refresh()
+            $state = if ($process.HasExited) { "exited with $($process.ExitCode)" } else { 'still running' }
+            $stdout = if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath -Raw } else { '' }
+            $stderr = if (Test-Path -LiteralPath $stderrPath) { Get-Content -LiteralPath $stderrPath -Raw } else { '' }
+            throw "$Name run $RunNumber did not send READY within 20 seconds ($state). stdout=$stdout stderr=$stderr"
         }
         $context = $ready.GetAwaiter().GetResult()
         $supplied = $context.Request.Headers['X-Organizer-Key']
@@ -120,10 +129,11 @@ function Invoke-PopupTrial([string]$Name, [string]$Executable, [bool]$InternalMo
         $watch.Stop()
         Start-Sleep -Milliseconds 750
         $usage = Get-ProcessTreeUsage $process.Id
-        if (-not $process.WaitForExit(10000)) {
+        if (-not $process.WaitForExit(($DurationSeconds + 15) * 1000)) {
             $process.Kill()
             throw "$Name run $RunNumber did not dismiss after the configured timeout"
         }
+        Remove-Item -LiteralPath $stdoutPath,$stderrPath -ErrorAction SilentlyContinue
         return [pscustomobject]@{
             Implementation = $Name
             Run = $RunNumber

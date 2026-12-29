@@ -20,7 +20,16 @@ const HEIGHT: f32 = 270.0;
 const MARGIN: f64 = 16.0;
 
 pub(super) fn run(request: PopupRequest) -> Result<(), String> {
-    let options = eframe::NativeOptions {
+    eframe::run_native(
+        "OrganizerV2",
+        native_options(),
+        Box::new(move |_creation_context| Ok(Box::new(PopupApp::new(request)))),
+    )
+    .map_err(|error| format!("egui popup failed: {error}"))
+}
+
+fn native_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([WIDTH, HEIGHT])
@@ -32,14 +41,14 @@ pub(super) fn run(request: PopupRequest) -> Result<(), String> {
             .with_always_on_top()
             .with_taskbar(false)
             .with_active(false),
+        event_loop_builder: Some(Box::new(configure_winit_event_loop)),
         ..Default::default()
-    };
-    eframe::run_native(
-        "OrganizerV2",
-        options,
-        Box::new(move |_creation_context| Ok(Box::new(PopupApp::new(request)))),
-    )
-    .map_err(|error| format!("egui popup failed: {error}"))
+    }
+}
+
+fn configure_winit_event_loop<T>(builder: &mut winit::event_loop::EventLoopBuilder<T>) {
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    builder.with_any_thread(true);
 }
 
 struct PopupApp {
@@ -369,7 +378,7 @@ fn place_bottom_right(window: &winit::window::Window) {
 
 #[cfg(test)]
 mod tests {
-    use super::{should_send_ready, PopupApp};
+    use super::{configure_winit_event_loop, should_send_ready, PopupApp};
     use crate::parse_popup_payload;
 
     #[test]
@@ -397,5 +406,23 @@ mod tests {
         let request = parse_popup_payload(payload).expect("valid popup payload");
         let popup = PopupApp::new(request);
         assert!(popup.deadline.is_none());
+    }
+
+    #[test]
+    fn eframe_event_loop_can_start_on_the_locked_go_thread() {
+        let result = std::thread::spawn(|| {
+            let mut builder = winit::event_loop::EventLoop::<()>::builder();
+            configure_winit_event_loop(&mut builder);
+            builder
+                .build()
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+        .join();
+        assert!(result.is_ok(), "event-loop thread panicked");
+        assert!(
+            result.unwrap().is_ok(),
+            "Winit event loop failed on the locked Go thread"
+        );
     }
 }

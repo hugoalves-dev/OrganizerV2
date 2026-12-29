@@ -30,7 +30,7 @@ Compare release builds of v0.0.174 (Go/Wails helper) and the Rust/egui popup on 
 
 Do not claim startup improvement or publish performance conclusions until these values are recorded from the same machine. The release gate requires measurable startup improvement with no material regression.
 
-Run `tools/popup-benchmark.ps1 -WailsPopup <v0.0.174 organizer-popup.exe> -RustOrganizer <new Organizer exe> -Runs 20 -OutputPath <report.csv>`. Drag-initiation latency is a manual desktop measurement; record it alongside the CSV.
+Run `tools/popup-benchmark.ps1 -WailsPopup <v0.0.174 organizer-popup.exe> -RustOrganizer <new Organizer exe> -Runs 20 -DurationSeconds 6 -OutputPath <report.csv>`. For one long-lived manual UI pass, use `-Runs 1 -DurationSeconds 120` and close each popup after checking it. Drag-initiation latency is a manual desktop measurement; record it alongside the CSV.
 
 ## Manual desktop checks
 

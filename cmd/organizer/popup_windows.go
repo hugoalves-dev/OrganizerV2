@@ -3,7 +3,7 @@
 package main
 
 /*
-#cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../internal/popup/windows/target/x86_64-pc-windows-gnu/release -lorganizer_popup -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization -lole32 -luser32 -lgdi32 -lopengl32 -lshell32 -lshlwapi -ldwmapi -lwinmm -ladvapi32 -lbcrypt -lcrypt32 -lcomctl32 -lwindowscodecs -lversion -luuid
+#cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../internal/popup/windows/target/x86_64-pc-windows-gnu/release -lorganizer_popup -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization -lole32 -luser32 -lgdi32 -lopengl32 -lshell32 -lshlwapi -ldwmapi -lwinmm -limm32 -luxtheme -ladvapi32 -lbcrypt -lcrypt32 -lcomctl32 -lwindowscodecs -lversion -luuid
 #include <stdlib.h>
 int organizer_run_popup(const char *payload);
 */
